@@ -36,6 +36,13 @@ nnoremap D "_D
 vnoremap d "_d
 vnoremap x "_x
 
+" pasting over a selection must not put the replaced text on the clipboard
+if has('patch-8.2.4881')
+  xnoremap p P
+else
+  xnoremap p "_dP
+endif
+
 " 5. :PS opens PowerShell in a vertical split on the right
 " command! PS rightbelow vertical terminal
 command! PS call term_start('powershell.exe', {'cwd': (expand('%:p:h') ==# '' ? getcwd() : expand('%:p:h')), 'vertical': 1}) | wincmd L
@@ -157,7 +164,8 @@ function! s:OpenPanel() abort
   let s:src_win = win_getid()
   call s:Close()
   botright vnew
-  execute 'vertical resize ' . (&columns / 2)
+  " execute 'vertical resize ' . (&columns / 2)
+  execute 'vertical resize ' . (&columns * 30 / 100)
   setlocal buftype=nofile bufhidden=wipe noswapfile nobuflisted nonumber
   let b:cp_panel = 1
   silent! file cp-output
@@ -272,7 +280,8 @@ function! s:Inp() abort
   let s:src_win = win_getid()
   call s:Close()
   botright vnew
-  execute 'vertical resize ' . (&columns / 2)
+  " execute 'vertical resize ' . (&columns / 2)
+  execute 'vertical resize ' . (&columns * 30 / 100)
   call term_start([l:exe], {'curwin': 1, 'cwd': l:dir,
         \ 'exit_cb': function('s:InpDone')})
   let b:cp_panel = 1
@@ -305,3 +314,129 @@ command! INP call s:Inp()
 " set guioptions-=b
 " set guioptions-=m
 " set guioptions-=T
+
+
+" ============================================================
+" Basic settings
+" ============================================================
+set hidden                         " switch files/:Ex without saving first
+set backspace=indent,eol,start     " Backspace works everywhere in insert mode
+set incsearch                      " show matches while typing a search
+set hlsearch                       " keep matches highlighted (<Space>h clears)
+set ignorecase smartcase           " search ignores case unless you type a capital
+set timeoutlen=300                 " wait 0.3s for jk and <Space> sequences
+
+" ============================================================
+" jk = Esc
+" ============================================================
+inoremap jk <Esc>
+cnoremap jk <C-c>
+" (no jk in visual mode: every lone j waited for a k and felt laggy.
+"  Leave visual mode with Ctrl+[ , Ctrl+C, or press v again.)
+tnoremap jk <C-\><C-n>
+
+" ============================================================
+" Leader = Space
+" ============================================================
+let mapleader = " "
+nnoremap <Space> <Nop>
+xnoremap <Space> <Nop>
+
+nnoremap <leader>e :Ex<CR>
+nnoremap <leader>c :CMP<CR>
+nnoremap <leader>r :RUN<CR>
+nnoremap <leader>i :INP<CR>
+nnoremap <leader>s :CP<CR>
+nnoremap <leader>t :PS<CR>
+nnoremap <leader>w :update<CR>
+nnoremap <leader>q :q<CR>
+nnoremap <leader>b :ls<CR>:b<Space>
+nnoremap <leader>h :nohlsearch<CR>
+nnoremap <leader>y :%y<CR>
+nnoremap <leader>a ggVG
+
+" ============================================================
+" <Space>f : replace, like Emacs query-replace (from the cursor down)
+"   At each match:  y = replace   n = skip   a = replace all the rest
+"                   q or Esc = stop   l = replace this one and stop
+" In visual mode, <Space>f replaces only inside the selection.
+" Text is matched literally (no regex). Case rules follow ignorecase/smartcase.
+" ============================================================
+function! s:Replace(range) abort
+  let l:old = input('Replace: ')
+  if l:old ==# ''
+    redraw | echo 'Cancelled'
+    return
+  endif
+  let l:new = input('Replace "' . l:old . '" with: ')
+  if l:new ==# '' && confirm('Replace with nothing (delete the matches)?', "&Yes\n&No", 2) != 1
+    redraw | echo 'Cancelled'
+    return
+  endif
+  normal! m'
+  let l:cmd = a:range . 's/\V' . escape(l:old, '/\') . '/' . escape(l:new, '/\&~') . '/gc'
+  try
+    execute l:cmd
+  catch /^Vim\%((\a\+)\)\=:E486/
+    redraw | echo 'Not found: ' . l:old
+  endtry
+endfunction
+
+nnoremap <leader>f :call <SID>Replace('.,$')<CR>
+xnoremap <leader>f :<C-u>call <SID>Replace("'<,'>")<CR>
+
+
+" ============================================================
+" Toggle comments
+"   gcc          this line (3gcc = 3 lines)
+"   gc (visual)  the selected lines
+"   gc + motion  e.g. gcip = the whole paragraph
+"   <Space>d     this line (3<Space>d = 3 lines), or the selection in visual mode
+" ============================================================
+function! s:CommentPrefix() abort
+  if &commentstring =~# '^\s*\S\+\s*%s\s*$'
+    return substitute(&commentstring, '\s*%s.*$', '', '')
+  endif
+  return '//'
+endfunction
+
+function! s:ToggleComment(first, last) abort
+  let l:p = s:CommentPrefix()
+  let l:pat = '^\(\s*\)' . escape(l:p, '\/.*$^~[]') . ' \='
+  let l:uncomment = 1
+  let l:indent = -1
+  for l:n in range(a:first, a:last)
+    let l:t = getline(l:n)
+    if l:t =~# '\S'
+      if l:t !~# l:pat
+        let l:uncomment = 0
+      endif
+      let l:w = strlen(matchstr(l:t, '^\s*'))
+      let l:indent = l:indent < 0 ? l:w : min([l:indent, l:w])
+    endif
+  endfor
+  if l:indent < 0
+    return
+  endif
+  for l:n in range(a:first, a:last)
+    let l:t = getline(l:n)
+    if l:t =~# '\S'
+      if l:uncomment
+        call setline(l:n, substitute(l:t, l:pat, '\1', ''))
+      else
+        call setline(l:n, strpart(l:t, 0, l:indent) . l:p . ' ' . strpart(l:t, l:indent))
+      endif
+    endif
+  endfor
+endfunction
+
+function! s:CommentOp(type) abort
+  call s:ToggleComment(line("'["), line("']"))
+endfunction
+
+nnoremap <silent> gc :set operatorfunc=<SID>CommentOp<CR>g@
+nnoremap <silent> gcc :<C-u>call <SID>ToggleComment(line('.'), min([line('$'), line('.') + v:count1 - 1]))<CR>
+xnoremap <silent> gc :<C-u>call <SID>ToggleComment(line("'<"), line("'>"))<CR>
+
+nnoremap <silent> z :<C-u>call <SID>ToggleComment(line('.'), min([line('$'), line('.') + v:count1 - 1]))<CR>
+xnoremap <silent> z :<C-u>call <SID>ToggleComment(line("'<"), line("'>"))<CR>
